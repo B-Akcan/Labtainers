@@ -156,17 +156,8 @@ episodes rather than individual RA packets.
 |------|--------|---------|
 | `attack_ran` | `attack_sent` | the attacker sent at least one forged RA |
 | `attack_detected` | `alerts` | the monitor recorded at least one ALERT |
-| `detection_mismatch` | `detect_mismatch` | the default spoofed-router attack was identified |
-| `detection_unknown` | `detect_unknown` | a plain rogue router was identified |
-| `detection_prefix` | `detect_prefix` | the fake on-link prefix was identified |
-| `detection_dns` | `detect_dns` | the fake RDNSS address was identified |
 | `defense_worked` | `defense_ok` | the victim recorded `DEFENSE_OK` |
-| `recovery_verified` | `recovery_ok` | the victim recorded `RECOVERY_OK` |
 | `benign_traffic` | `benign_ok` | at least one complete benign cycle succeeded |
-| `attack_impact` | `benign_fail` | the attack actually disrupted benign traffic |
-| `benign_http` | `http_ok` | an HTTP fetch succeeded |
-| `benign_dns` | `dns_ok` | a DNS query succeeded |
-| `benign_icmp` | `icmp_ok` | an ICMPv6 echo succeeded |
 
 Run the standard Labtainers grading workflow (for example `checkwork` while
 the lab is running, or `gradelab` on the collected artifact zip) to evaluate

@@ -173,5 +173,5 @@ cat ~/.local/result/dns_queries.log
 ```
 
 ## Cleanup
-
+In order to create automated assessment results, run `checkwork`. It will create the results in the labtainer_xfer/rogue-ra/rogue-ra.grades.txt file.
 Leave the lab with `stoplab` on the host.
