@@ -99,7 +99,6 @@ docs/                      student manual and instructor guide
 From the Labtainers repository root, on a Linux host with Docker:
 
 ```bash
-bash labs/rogue-ra/tools/fix-permissions.sh
 rebuild rogue-ra
 ```
 
@@ -146,17 +145,8 @@ The instructor guide contains the full table and per-run discussion.
 |------|----------|
 | `attack_ran` | `attacker:.local/result/attack.log` contains `sent RA` |
 | `attack_detected` | `monitor:.local/result/alerts.jsonl` contains `ALERT` |
-| `detection_mismatch` | alerts contain `ll_mac_mismatch` |
-| `detection_unknown` | alerts contain `unknown_router` |
-| `detection_prefix` | alerts contain `rogue_prefix` |
-| `detection_dns` | alerts contain `rogue_dns` |
 | `defense_worked` | `victim:.local/result/defense_status.txt` contains `DEFENSE_OK` |
-| `recovery_verified` | `defense_status.txt` contains `RECOVERY_OK` |
 | `benign_traffic` | `victim:.local/result/benign.log` contains `RESULT OK` |
-| `attack_impact` | `benign.log` contains `RESULT FAIL` |
-| `benign_http` | `benign.log` contains `HTTP OK` |
-| `benign_dns` | `benign.log` contains `DNS OK` |
-| `benign_icmp` | `benign.log` contains `ICMP OK` |
 
 ## Notes
 
