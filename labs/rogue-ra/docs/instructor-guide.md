@@ -64,13 +64,18 @@ Each cycle logs per-protocol status and latency plus one aggregate
 ## Experimental evaluation
 
 A harness automates the experiment on a running lab.  It resets the victim's
-RA/route/iptables state between runs (without restarting containers), starts
-the detector and benign traffic, waits for the router to be learned, then
-drives a scenario.  It parses the same artifacts that the assessment uses and
-writes per-run CSV plus JSON and Markdown summaries.
+RA, route, neighbor and iptables state between runs (without restarting
+containers), starts the detector and benign traffic, waits for the router to
+be learned, then drives a scenario.  It parses the same artifacts that the
+assessment uses and writes per-run CSV plus JSON and Markdown summaries.
+The output files are updated after every completed scenario, so results from
+earlier runs remain available if a later scenario stops with an error.
+The evaluation chart (`results_chart.png`) is regenerated with the same
+partial results.
+If Docker takes too long to acknowledge a detached tool, the harness checks
+the tool's log for startup evidence instead of launching a duplicate.
 
 ```bash
-cd ~/Desktop/Labtainers
 python3 labs/rogue-ra/tools/evaluate.py --reps 3 \
     --scenarios baseline,spoof,own,redirect,defense
 ```
@@ -224,9 +229,11 @@ seed keeps all containers consistent.
   the victim's only default route is the one learned from the real router's
   RAs.
 * **Evaluation reset.** The harness resets the victim's `ip6tables`, sysctls,
-  address and default route between runs instead of restarting all five
-  containers.  Restarting the full lab takes minutes on a loaded host and
-  made the measurement loop impractical.
+  address, default route and learned router neighbor entry between runs
+  instead of restarting all five containers.  Clearing the neighbor entry
+  removes stale link-layer information left by spoofed advertisements.
+  Restarting the full lab takes minutes on a loaded host and made the
+  measurement loop impractical.
 
 ## Troubleshooting
 

@@ -89,7 +89,7 @@ def dexec(container, command, user="root", check=True, timeout=30):
     return sh(cmd, check=check, timeout=timeout)
 
 
-def dexec_bg(container, command, user="root"):
+def dexec_bg(container, command, user="root", start_check=None):
     """Start a detached shell command in a lab container."""
     cmd = ["docker", "exec", "-d", "-u", user, "-e", "TERM=dumb"]
     if user != "root":
@@ -97,7 +97,34 @@ def dexec_bg(container, command, user="root"):
     cmd += [FULL[container], "bash", "-c", command]
     # Do not retry a detached exec: if the first call did start, a retry would
     # start a second copy of the tool.
-    sh(cmd, timeout=45, retries=0)
+    try:
+        sh(cmd, timeout=45, retries=0)
+    except subprocess.TimeoutExpired as exc:
+        if start_check is None or not start_check():
+            raise RuntimeError(
+                "timed out starting a background process in %s; "
+                "could not confirm it started. Check the container and "
+                "Docker before retrying." % FULL[container]) from exc
+        print("    warning: docker exec response timed out, but the background "
+              "process was confirmed started in %s" % FULL[container],
+              flush=True)
+
+
+def artifact_contains(container, name, marker, timeout=20):
+    """Confirm a detached tool started by checking its first output artifact."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        remaining = deadline - time.monotonic()
+        try:
+            proc = dexec(container,
+                         "cat %s/%s 2>/dev/null || true" % (RESULT_DIR, name),
+                         check=False, timeout=min(5, remaining))
+        except subprocess.TimeoutExpired:
+            continue
+        if marker in proc.stdout:
+            return True
+        time.sleep(min(0.5, max(0, deadline - time.monotonic())))
+    return False
 
 
 def read_artifact(container, name):
@@ -157,24 +184,48 @@ def reset_lab(timeout=45):
         "sudo -n sysctl -w net.ipv6.conf.${IFACE}.accept_ra_pinfo=1 >/dev/null; "
         "sudo -n ip -6 addr flush dev ${IFACE} scope global 2>/dev/null; "
         "sudo -n ip -6 route flush dev ${IFACE} 2>/dev/null; "
+        "sudo -n ip -6 neigh del \"$ROUTER_LL\" dev ${IFACE} 2>/dev/null || true; "
         "sudo -n ip -6 addr add ${VICTIM6}/64 dev ${IFACE} 2>/dev/null"
     )
     dexec("victim", command, user="ubuntu", check=False, timeout=90)
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    deadline = time.monotonic() + timeout
+    last_probe = None
+    while time.monotonic() < deadline:
+        remaining = deadline - time.monotonic()
         try:
             proc = dexec("victim",
                          ". /home/ubuntu/lab_env.sh && "
                          "ping -6 -c 1 -W 1 \"$SERVER6\" >/dev/null 2>&1 && "
                          "wget -q -T 2 -O - \"http://[$SERVER6]:$HTTP_PORT/token.txt\" >/dev/null 2>&1",
-                         user="ubuntu", check=False, timeout=30)
+                         user="ubuntu", check=False, timeout=min(8, remaining))
         except subprocess.TimeoutExpired:
-            print("    warning: readiness check timed out, retrying", flush=True)
+            last_probe = "readiness check timed out"
             continue
         if proc.returncode == 0:
             return
-        time.sleep(2)
-    raise RuntimeError("victim did not recover its default route after reset")
+        last_probe = "readiness check exited with status %d: %s" % (
+            proc.returncode, proc.stderr.strip())
+        time.sleep(min(2, max(0, deadline - time.monotonic())))
+    diagnostics = dexec(
+        "victim",
+        ". /home/ubuntu/lab_env.sh; "
+        "IFACE=$(ip -4 -o addr show | awk '/172\\.25\\.10\\.10\\// {print $2}' "
+        "| head -n1 | cut -d@ -f1); "
+        "echo '--- IPv6 addresses ---'; ip -6 addr show dev \"$IFACE\" 2>&1; "
+        "echo '--- IPv6 routes ---'; ip -6 route 2>&1; "
+        "echo '--- IPv6 neighbors ---'; ip -6 neigh show dev \"$IFACE\" 2>&1; "
+        "echo '--- RA settings ---'; "
+        "sysctl \"net.ipv6.conf.${IFACE}.accept_ra\" "
+        "\"net.ipv6.conf.${IFACE}.accept_ra_defrtr\" 2>&1; "
+        "echo '--- server ping ---'; ping -6 -c 1 -W 1 \"$SERVER6\" 2>&1; "
+        "echo '--- server HTTP ---'; "
+        "wget -S -T 2 -O /dev/null \"http://[$SERVER6]:$HTTP_PORT/token.txt\" 2>&1",
+        user="ubuntu", check=False, timeout=30)
+    raise RuntimeError(
+        "victim did not recover IPv6 connectivity after reset (%s); "
+        "last state:\n%s%s"
+        % (last_probe or "readiness check did not run",
+           diagnostics.stdout, diagnostics.stderr))
 
 
 def lab_value(container, expression):
@@ -190,14 +241,18 @@ def start_benign():
 def start_detector():
     dexec_bg("monitor",
              "sudo -n python3 /home/ubuntu/ra_detector.py "
-             "> %s/detector.log 2>&1" % RESULT_DIR, user="ubuntu")
+             "> %s/detector.log 2>&1" % RESULT_DIR, user="ubuntu",
+             start_check=lambda: artifact_contains(
+                 "monitor", "detector.log", "listening for Router Advertisements"))
 
 
 def start_attack(mode):
     dexec_bg("attacker",
              "sudo -n python3 /home/ubuntu/rogue_ra.py --mode %s "
              "--count 120 --interval 0.4 > %s/attack_stdout.log 2>&1"
-             % (mode, RESULT_DIR), user="ubuntu")
+             % (mode, RESULT_DIR), user="ubuntu",
+             start_check=lambda: artifact_contains(
+                 "attacker", "attack.log", "mode=%s" % mode))
 
 
 def wait_for_text(container, name, text, timeout=30):
@@ -448,6 +503,130 @@ def aggregate(rows):
     }
 
 
+def generate_chart(rows, summary, outdir):
+    """Write a PNG comparing detection delay and benign traffic by scenario."""
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError as exc:
+        raise RuntimeError(
+            "Pillow is required to generate evaluation/results_chart.png "
+            "(install python3-pil)") from exc
+
+    width, height = 1700, 760
+    image = Image.new("RGB", (width, height), "white")
+    draw = ImageDraw.Draw(image)
+    navy = (27, 44, 78)
+    blue = (49, 88, 153)
+    light_blue = (75, 125, 184)
+    green = (31, 126, 67)
+    gray = (124, 137, 158)
+    border = (190, 204, 226)
+
+    font_paths = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+    ]
+    bold_paths = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+    ]
+
+    def load_font(paths, size):
+        for path in paths:
+            if os.path.isfile(path):
+                return ImageFont.truetype(path, size)
+        return ImageFont.load_default()
+
+    title_font = load_font(bold_paths, 29)
+    value_font = load_font(bold_paths, 24)
+    label_font = load_font(font_paths, 22)
+    note_font = load_font(font_paths, 19)
+    small_font = load_font(font_paths, 16)
+
+    scenarios = [
+        ("spoof", "Spoofed"),
+        ("own", "Rogue"),
+        ("redirect", "Redirect"),
+        ("defense", "Defense"),
+    ]
+    panels = [(40, 40, 820, 700), (880, 40, 1660, 700)]
+    for box in panels:
+        draw.rounded_rectangle(box, radius=18, outline=border, width=2)
+
+    draw.text((64, 54), "Detection delay (seconds)", fill=navy, font=title_font)
+    draw.text((904, 54), "Successful benign cycles during attack (%)",
+              fill=navy, font=title_font)
+
+    delays = {}
+    success = {}
+    for key, _ in scenarios:
+        selected = [row for row in rows if row["scenario"] == key]
+        values = [row["detection_delay_s"] for row in selected
+                  if row["detection_delay_s"] is not None]
+        delays[key] = statistics.mean(values) if values else None
+        ok = sum(row["benign_ok_attack"] for row in selected)
+        fail = sum(row["benign_fail_attack"] for row in selected)
+        success[key] = 100 * ok / (ok + fail) if ok + fail else None
+
+    def draw_bars(panel, data, color, max_value, suffix, formatter):
+        left, top, right, bottom = panel
+        chart_left, chart_right = left + 70, right - 60
+        chart_top, chart_bottom = top + 150, bottom - 100
+        baseline_y = chart_bottom
+        draw.line((chart_left, baseline_y, chart_right, baseline_y),
+                  fill=gray, width=3)
+        group_width = (chart_right - chart_left) / len(scenarios)
+        bar_width = min(82, group_width * 0.48)
+        for index, (key, label) in enumerate(scenarios):
+            center = chart_left + group_width * (index + 0.5)
+            value = data[key]
+            if value is not None:
+                bar_height = (chart_bottom - chart_top) * min(value, max_value) / max_value
+                bar_top = baseline_y - bar_height
+                draw.rectangle((center - bar_width / 2, bar_top,
+                                center + bar_width / 2, baseline_y),
+                               fill=color)
+                value_text = formatter(value) + suffix
+            else:
+                value_text = "n/a"
+                bar_top = baseline_y
+            bounds = draw.textbbox((0, 0), value_text, font=value_font)
+            draw.text((center - (bounds[2] - bounds[0]) / 2,
+                       max(chart_top - 35, bar_top - 42)),
+                      value_text, fill=navy, font=value_font)
+            label_bounds = draw.textbbox((0, 0), label, font=label_font)
+            draw.text((center - (label_bounds[2] - label_bounds[0]) / 2,
+                       baseline_y + 12), label, fill=navy, font=label_font)
+
+    delay_max = max([value for value in delays.values() if value is not None] or [0.5])
+    delay_max = max(0.5, delay_max * 1.2)
+    draw_bars(panels[0], delays, blue, delay_max, "",
+              lambda value: "%.2f" % value)
+    draw_bars(panels[1], success, light_blue, 100, "%",
+              lambda value: "%.0f" % value)
+
+    # Show the measured no-attack success rate as a reference on the traffic plot.
+    baseline_rate = summary["benign_baseline"]["success_rate"]
+    if baseline_rate is not None:
+        left, top, right, bottom = panels[1]
+        chart_left, chart_right = left + 70, right - 60
+        chart_top, chart_bottom = top + 150, bottom - 100
+        y = chart_bottom - (chart_bottom - chart_top) * baseline_rate
+        for x in range(chart_left, chart_right, 22):
+            draw.line((x, y, min(x + 12, chart_right), y), fill=green, width=3)
+        draw.text((chart_left + 12, y - 28),
+                  "baseline %.0f%%" % (baseline_rate * 100),
+                  fill=green, font=note_font)
+
+    draw.text((120, 650), "mean of available runs per scenario",
+              fill=gray, font=note_font)
+    draw.text((970, 650), "all checks OK per cycle; dashed line = no-attack baseline",
+              fill=gray, font=note_font)
+    chart_path = os.path.join(outdir, "results_chart.png")
+    image.save(chart_path, format="PNG")
+    return chart_path
+
+
 def write_summary(rows, summary, outdir):
     os.makedirs(outdir, exist_ok=True)
     csv_path = os.path.join(outdir, "results.csv")
@@ -500,7 +679,8 @@ def write_summary(rows, summary, outdir):
     ]
     with open(md_path, "w") as fh:
         fh.write("\n".join(lines))
-    return csv_path, json_path, md_path
+    chart_path = generate_chart(rows, summary, outdir)
+    return csv_path, json_path, md_path, chart_path
 
 
 def fmt(value):
@@ -533,13 +713,16 @@ def main():
 
     print("rogue-ra evaluation: %d rep(s) of %s" % (args.reps, ", ".join(scenarios)))
     rows = []
+    outdir = os.path.abspath(args.out)
     for rep in range(1, args.reps + 1):
         for scenario in scenarios:
             rows.append(run_scenario(scenario, rep, args.baseline, args.attack, args.post))
+            paths = write_summary(rows, aggregate(rows), outdir)
+            print("    saved progress outputs to %s (including chart)" % outdir,
+                  flush=True)
 
     stop_tools()
     summary = aggregate(rows)
-    outdir = os.path.abspath(args.out)
     paths = write_summary(rows, summary, outdir)
     print("\nSummary:")
     print(json.dumps(summary, indent=2))

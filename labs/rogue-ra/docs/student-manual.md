@@ -153,7 +153,16 @@ cat ~/.local/result/defense_status.txt
 `check_victim.sh` should again show `0% packet loss`, and `benign.log` should
 return to `RESULT OK` within a few seconds while the attack continues.
 
-### 6. Stop the tools and inspect evidence
+### 6. Evaluation
+Run
+
+```bash
+python3 labs/rogue-ra/tools/evaluate.py --reps 3 \
+    --scenarios baseline,spoof,own,redirect,defense
+```
+evaluation results will be created in /rogue-ra/evaluation folder.
+
+### 7. Stop the tools and inspect evidence
 
 Stop `run_attack.sh` and `run_detector.sh` with `Ctrl-C`, then inspect:
 
@@ -172,6 +181,8 @@ cat ~/.local/result/benign.log
 cat ~/.local/result/dns_queries.log
 ```
 
-## Cleanup
+## Automated Assessment
 In order to create automated assessment results, run `checkwork`. It will create the results in the labtainer_xfer/rogue-ra/rogue-ra.grades.txt file.
+
+## Cleanup
 Leave the lab with `stoplab` on the host.

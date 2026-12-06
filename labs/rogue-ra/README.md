@@ -128,9 +128,13 @@ python3 labs/rogue-ra/tools/evaluate.py --reps 3 \
 
 The harness resets the victim between runs, drives each scenario, and writes
 `evaluation/results.csv`, `evaluation/results.json` and
-`evaluation/summary.md`.  It measures TP/FP/TN/FN, precision, recall, F1,
-detection delay, benign success/failure counts, recovery time and monitor CPU
-overhead.
+`evaluation/summary.md`, updating them after each completed scenario so
+partial results remain available if a later scenario fails.  It measures
+TP/FP/TN/FN, precision, recall, F1, detection delay, benign success/failure
+counts, recovery time and monitor CPU overhead.  It also regenerates
+`evaluation/results_chart.png` after each completed scenario.  If a detached command's
+Docker response times out, the harness checks its output log before deciding
+whether startup failed; it does not blindly launch a duplicate.
 
 The committed run (three repetitions of all five scenarios) detected 12 of 12
 attack runs with no baseline false positives (precision, recall and F1 all
@@ -140,6 +144,8 @@ took 1.20 s mean / 0.66 s median, and the monitor used 0.039% CPU on average.
 The instructor guide contains the full table and per-run discussion.
 
 ## Assessment
+
+In order to create automated assessment results, run `checkwork`. It will create the results in the labtainer_xfer/rogue-ra/rogue-ra.grades.txt file.
 
 | Goal | Artifact |
 |------|----------|
