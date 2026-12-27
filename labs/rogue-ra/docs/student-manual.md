@@ -32,7 +32,7 @@ The lab has two IPv6 subnets and five containers:
 | `monitor` | VICTIM_LAN | Passive RA detector |
 | `server`  | SERVER_LAN | Benign IPv6 HTTP and DNS server |
 
-![alt text](image.png)
+You can see the architecture on /docs/architecture.png file.
 
 The router joins the two networks. The victim, attacker, and monitor share
 the victim-side link; the server is reached through the router on the
