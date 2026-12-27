@@ -1,6 +1,19 @@
 # Rogue IPv6 Router Advertisement (`rogue-ra`)
 
-## Overview
+## Learning objectives
+
+After completing the lab, you should be able to:
+
+* Explain the roles of IPv6 Neighbor Discovery and Router Advertisements in
+  first-hop configuration.
+* Use routing state, packet observations, and service logs to investigate
+  changes on an IPv6 network.
+* Compare several RA scenarios and identify evidence that distinguishes
+  ordinary router behavior from unexpected advertisements.
+* Apply and evaluate a host-level network policy using end-to-end checks.
+* Interpret experimental results and describe limitations in the evidence.
+
+## Background and topology
 
 IPv6 hosts normally configure themselves with **SLAAC** and learn their
 default router from **ICMPv6 Router Advertisements (RAs)**.  The protocol has
@@ -18,6 +31,24 @@ The lab has two IPv6 subnets and five containers:
 | `attacker`| VICTIM_LAN | Sends forged RAs (three variants) |
 | `monitor` | VICTIM_LAN | Passive RA detector |
 | `server`  | SERVER_LAN | Benign IPv6 HTTP and DNS server |
+
+```text
+ VICTIM_LAN (172.25.10.0/24; per-instance IPv6 /64)
+   +--------+      +--------+      +----------+      +---------+
+   | victim |------| router |------| attacker |      | monitor |
+   +--------+      +---+----+      +----------+      +---------+
+                       |
+                       | SERVER_LAN (172.25.20.0/24; per-instance IPv6 /64)
+                       |
+                   +---+----+
+                   | server |
+                   +--------+
+```
+
+The router joins the two networks. The victim, attacker, and monitor share
+the victim-side link; the server is reached through the router on the
+separate server-side link. This placement lets you compare traffic observed
+on the local segment with the victim's end-to-end access to services.
 
 The IPv4 addresses are fixed (victim `172.25.10.10`, attacker
 `172.25.10.66`, monitor `172.25.10.20`, server `172.25.20.10`, router
@@ -206,6 +237,40 @@ cat ~/.local/result/benign.log
 # server
 cat ~/.local/result/dns_queries.log
 ```
+
+## Expected observations
+
+Compare evidence from the different phases of the exercise:
+
+* **Baseline:** inspect the victim's route and service checks, then compare
+  them with what the monitor observes before any attack is launched.
+* **Attack runs:** look for changes in victim network state and in the
+  success, failure, or timing of benign services. Correlate those changes
+  with the attacker's activity and the monitor's records.
+* **Defense run:** compare route state and service behavior before and after
+  applying the host policy. Use more than one independent check when judging
+  whether connectivity recovered.
+
+Exact timing and outcomes can vary by run. Record relevant timestamps and
+instance values so that your conclusions can be traced to evidence.
+
+## Questions
+
+1. What role do Router Advertisements play in the victim's IPv6 network
+   configuration? Which state did you inspect to observe their effect?
+2. How did the different attack modes affect the victim's route or service
+   behavior? Were the effects the same in every run?
+3. Which benign services were affected, and how did their results or latency
+   change? Cite specific log evidence.
+4. What evidence did the monitor use to classify advertisements? What other
+   context would help an operator decide whether an alert is meaningful?
+5. What changed after applying the host policy? Which checks support your
+   conclusion, and what would a single successful command fail to prove?
+6. What assumptions does the monitor make while establishing its view of the
+   legitimate router? Describe a situation in which an assumption might not
+   hold.
+7. What limitations come from the lab's topology and number of repetitions?
+   Propose an additional experiment that could test one of those limitations.
 
 ## Evaluation
 Under the Labtainers directory, run:
